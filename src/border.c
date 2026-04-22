@@ -88,7 +88,13 @@ static bool border_calculate_bounds(struct border* border, CGRect* frame, struct
 
 
   window_frame.origin = (CGPoint){ -border_offset, -border_offset };
-  border->drawing_bounds = window_frame;
+  // Inset border: shift drawing_bounds inward by border_width/2 so the stroke
+  // (centered on the bounds with line_width=border_width) sits with its OUTER
+  // edge at the window edge and its full thickness painted inside.
+  // Pair with `order=above` so the SLS window renders on top of the window.
+  border->drawing_bounds = CGRectInset(window_frame,
+                                       settings->border_width / 2.f,
+                                       settings->border_width / 2.f);
 
   return true;
 }
@@ -154,6 +160,9 @@ static void border_draw(struct border* border, CGRect frame, struct settings* se
     }
   } else {
     float corner_radius = settings->border_style == BORDER_STYLE_ROUND_UNIFORM ? 9.0 : border->radius;
+    // Inset border: the stroke center sits border_width/2 inside the window edge,
+    // so its rounded-corner curve must shrink by the same amount to track cleanly.
+    corner_radius = fmaxf(0.f, corner_radius - settings->border_width / 2.f);
 
     if (settings->border_style == BORDER_STYLE_ROUND_UNIFORM) {
       drawing_draw_rounded_rect_with_inset(border->context,
