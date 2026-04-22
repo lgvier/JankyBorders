@@ -1,6 +1,7 @@
 #include "border.h"
 #include "hashtable.h"
 #include "windows.h"
+#include <math.h>
 #include <pthread.h>
 #include <time.h>
 
@@ -18,6 +19,33 @@ static void border_destroy_window(struct border* border) {
   if (border->wid) SLSReleaseWindow(border->cid, border->wid);
   border->wid = 0;
   border->context = NULL;
+}
+
+// True when the window covers an entire display: native fullscreen (all four
+// edges flush) or zoomed/maximized (left/right/bottom flush, top inside the
+// menu bar area). 60pt of top slop is enough for any menu bar variant
+// including notch displays.
+static bool window_fills_display(CGRect window_frame) {
+  uint32_t count = 0;
+  if (CGGetActiveDisplayList(0, NULL, &count) != kCGErrorSuccess || count == 0) {
+    return false;
+  }
+  CGDirectDisplayID displays[count];
+  if (CGGetActiveDisplayList(count, displays, &count) != kCGErrorSuccess) {
+    return false;
+  }
+  for (uint32_t i = 0; i < count; i++) {
+    CGRect b = CGDisplayBounds(displays[i]);
+    bool left   = fabs(window_frame.origin.x - b.origin.x) < 1.f;
+    bool right  = fabs((window_frame.origin.x + window_frame.size.width)
+                       - (b.origin.x + b.size.width))      < 1.f;
+    bool bottom = fabs((window_frame.origin.y + window_frame.size.height)
+                       - (b.origin.y + b.size.height))     < 1.f;
+    float top_gap = window_frame.origin.y - b.origin.y;
+    bool top    = top_gap >= 0.f && top_gap < 60.f;
+    if (left && right && bottom && top) return true;
+  }
+  return false;
 }
 
 static bool border_check_too_small(struct border* border, CGRect window_frame) {
@@ -76,6 +104,14 @@ static bool border_calculate_bounds(struct border* border, CGRect* frame, struct
 
   border->too_small = border_check_too_small(border, window_frame);
   if (border->too_small) {
+    border_hide(border);
+    return false;
+  }
+
+  // Inset border: hide when the window fills its display (native fullscreen
+  // or zoom/maximize). No visible window edge to inset against, and the
+  // orange ring would intrude on full-bleed content.
+  if (window_fills_display(window_frame)) {
     border_hide(border);
     return false;
   }
